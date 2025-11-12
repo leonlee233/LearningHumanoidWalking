@@ -14,7 +14,25 @@ class RobotInterface(object):
         self.rfoot_body_name = rfoot_body_name
         self.lfoot_body_name = lfoot_body_name
         self.floor_body_name = model.body(0).name
-        self.robot_root_name = model.body(1).name
+        print("Number of bodies in model:", model.nbody)
+        # Derive a robust root body name
+        try:
+            if model.nbody > 1:
+                self.robot_root_name = model.body(1).name
+            else:
+                # Try to get the body that hosts the freejoint named 'root'
+                try:
+                    root_body_id = model.joint("root").bodyid
+                    self.robot_root_name = model.body(root_body_id).name
+                except Exception:
+                    # Try common root body name
+                    try:
+                        self.robot_root_name = model.body("pelvis").name
+                    except Exception:
+                        # Fallback to world if nothing else is available
+                        self.robot_root_name = model.body(0).name
+        except Exception:
+            self.robot_root_name = model.body(0).name
 
         self.stepCounter = 0
 

@@ -7,3 +7,6 @@
 [submodule "models/mujoco_menagerie"]
 	path = models/mujoco_menagerie
 	url = git@github.com:google-deepmind/mujoco_menagerie
+[submodule "models/mc_mujoco"]
+	path = models/mc_mujoco
+	url = https://github.com/rohanpsingh/mc_mujoco.git

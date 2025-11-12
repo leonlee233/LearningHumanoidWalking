@@ -17,7 +17,8 @@ class Task:
         self.neutral_pose = neutral_pose
 
     def calc_reward(self, prev_torque, prev_action, action):
-        root_pose = self._client.get_object_affine_by_name("pelvis", 'OBJ_BODY')
+        # Use the actual robot root body name, not a hardcoded one
+        root_pose = self._client.get_object_affine_by_name(self._client.robot_root_name, 'OBJ_BODY')
 
         # height reward
         target_root_h = 0.98
@@ -26,7 +27,8 @@ class Task:
 
         # upperbody reward
         head_pose_offset = np.zeros(2)
-        head_pose = self._client.get_object_affine_by_name("head_link", 'OBJ_BODY')
+        # No 'head_link' body exists in the H1 model; use torso_link as proxy
+        head_pose = self._client.get_object_affine_by_name("torso_link", 'OBJ_BODY')
         head_pos_in_robot_base = np.linalg.inv(root_pose).dot(head_pose)[:2, 3] - head_pose_offset
         upperbody_error = np.linalg.norm(head_pos_in_robot_base)
 
@@ -38,7 +40,7 @@ class Task:
         tau_error = np.linalg.norm(self._client.get_act_joint_torques())
 
         # velocity reward
-        root_vel = self._client.get_body_vel("pelvis", frame=1)[0][:2]
+        root_vel = self._client.get_body_vel(self._client.robot_root_name, frame=1)[0][:2]
         fwd_vel_error = np.linalg.norm(root_vel)
         yaw_vel = self._client.get_qvel()[5]
         yaw_vel_error = np.linalg.norm(yaw_vel)
@@ -60,8 +62,8 @@ class Task:
         pass
 
     def done(self):
-        root_jnt_adr = self._client.model.body("pelvis").jntadr[0]
-        root_qpos_adr = self._client.model.joint(root_jnt_adr).qposadr[0]
+        # Use the freejoint 'root' to obtain the base height robustly
+        root_qpos_adr = self._client.model.joint("root").qposadr[0]
         qpos = self._client.get_qpos()[root_qpos_adr:root_qpos_adr+7]
         contact_flag = self._client.check_self_collisions()
         terminate_conditions = {"qpos[2]_ll":(qpos[2] < 0.9),
@@ -106,13 +108,32 @@ class H1Env(mujoco_env.MujocoEnv):
         mujoco_env.MujocoEnv.__init__(self, path_to_xml, sim_dt, control_dt)
 
         # the actual weight of the robot is about 7kg higher
-        self.model.body("pelvis").mass = 8.89
-        self.model.body("torso_link").mass = 21.289
+        # be robust to body naming; prefer explicit names, fall back to root body id (1)
+        try:
+            self.model.body("pelvis").mass = 8.89
+        except KeyError:
+            try:
+                root_body_name = self.model.body(1).name
+                self.model.body(root_body_name).mass = 8.89
+            except Exception:
+                pass
+        try:
+            self.model.body("torso_link").mass = 21.289
+        except KeyError:
+            pass
 
         # list of desired actuators
         self.leg_names = LEG_JOINTS
         gains_dict = self.cfg.pdgains.to_dict()
-        kp, kd = zip(*[gains_dict[jn] for jn in self.leg_names])
+        # support pdgain keys defined with or without '_joint' suffix
+        def _lookup_gain(name):
+            if name in gains_dict:
+                return gains_dict[name]
+            alt = f"{name}_joint"
+            if alt in gains_dict:
+                return gains_dict[alt]
+            raise KeyError(f"PD gains not found for joint '{name}' (tried '{name}' and '{alt}')")
+        kp, kd = zip(*[_lookup_gain(jn) for jn in self.leg_names])
         pdgains = np.array([kp, kd])
 
         # define nominal pose
@@ -286,7 +307,7 @@ class H1Env(mujoco_env.MujocoEnv):
             self.model.dof_damping[jnt] = np.random.uniform(0.02, 2)      # actuated joint damping
 
         # randomize com
-        bodies = ["pelvis"]
+        bodies = [self.interface.robot_root_name]
         for legjoint in self.leg_names:
             bodyid = self.model.joint(legjoint).bodyid
             bodyname = self.model.body(bodyid).name
